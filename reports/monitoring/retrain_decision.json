@@ -2,14 +2,14 @@
   "retrain": true,
   "reasons": [
     "drift share 1.00 >= 0.5",
-    "MAE 31.58 is +95% vs test 16.22 (alert at +25%)"
+    "MAE 30.69 is +91% vs test 16.04 (alert at +25%)"
   ],
   "drift_share": 1.0,
-  "recent_mae": 31.5767,
-  "reference_mae": 16.2217,
-  "mae_degradation": 0.9466,
+  "recent_mae": 30.6919,
+  "reference_mae": 16.0368,
+  "mae_degradation": 0.9138,
   "horizon": "d1",
-  "model_version": 3,
+  "model_version": 4,
   "current_window": [
     "2025-12-18 00:00:00",
     "2025-12-31 23:45:00"

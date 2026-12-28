@@ -234,14 +234,18 @@ with tab_models:
             f"Deployed: **{m.get('registered')}** (version {m.get('production_version')}), "
             f"test MAE **{m.get('test_mae')}** vs persistence "
             f"{m.get('persistence_test_mae')} kWh per 15 min. Families are ranked by "
-            "walk-forward validation MAE; the test columns were not used for selection."
+            "walk-forward validation MAE (1 Sep - 17 Oct), the registry gates use the "
+            "promotion window (18 - 31 Oct), and the test columns (Nov - Dec) are reported "
+            "only: no decision reads them."
         )
         cols = [
             "val_mae",
             "val_mae_worst_fold",
+            "promo_mae",
             "test_mae",
             "test_rmse",
-            "test_smape",
+            "test_wape",
+            "test_mase",
             "test_r2",
             "test_mae_regular_weeks",
             "latency_ms_96",

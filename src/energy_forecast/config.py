@@ -47,24 +47,30 @@ class CleanConfig(BaseModel):
 
 
 class SplitConfig(BaseModel):
-    """Chronological boundaries (inclusive): initial training window, walk-forward
-    validation period cut into ``n_folds`` blocks, and the test period after ``val_end``."""
+    """Chronological boundaries.
+
+    * ``(.., train_end]``: initial training window.
+    * ``(train_end, promotion_start)``: walk-forward **selection** folds (``n_folds``).
+    * ``[promotion_start, val_end]``: **promotion** window, used by the registry gates.
+    * ``(val_end, ..)``: **test**, scored once for reporting and never used to decide.
+    """
 
     train_end: pd.Timestamp
+    promotion_start: pd.Timestamp
     val_end: pd.Timestamp
     n_folds: int = 4
 
     model_config = {"arbitrary_types_allowed": True}
 
-    @field_validator("train_end", "val_end", mode="before")
+    @field_validator("train_end", "promotion_start", "val_end", mode="before")
     @classmethod
     def _to_ts(cls, v: Any) -> pd.Timestamp:
         return pd.Timestamp(v)
 
     @model_validator(mode="after")
     def _ordered(self) -> "SplitConfig":
-        if self.train_end >= self.val_end:
-            raise ValueError("split.train_end must be before split.val_end")
+        if not self.train_end < self.promotion_start <= self.val_end:
+            raise ValueError("split dates must satisfy train_end < promotion_start <= val_end")
         return self
 
 

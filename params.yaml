@@ -27,8 +27,9 @@ clean:
 
 split:                        # chronological, never shuffled
   train_end: "2025-08-31 23:45:00"   # end of the first training window
-  val_end: "2025-10-31 23:45:00"     # Sep-Oct = walk-forward validation, Nov-Dec = test
-  n_folds: 4                         # four ~15-day expanding-window folds
+  promotion_start: "2025-10-18 00:00:00"   # last 2 weeks of validation: registry gates
+  val_end: "2025-10-31 23:45:00"     # Nov-Dec = test: reported only, never used to decide
+  n_folds: 4                         # selection: four ~12-day expanding folds, 1 Sep - 17 Oct
 
 horizons:                     # name -> steps of 15 min ahead
   h1: 4                       # next hour, operations

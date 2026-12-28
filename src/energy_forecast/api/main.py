@@ -6,10 +6,17 @@ Endpoints:
 * ``GET /forecast``: forecast from the stored history, optionally ``as_of`` a past
   window (the dataset ends on 31 December 2025, so ``as_of`` replays any moment).
 * ``POST /forecast``: forecast from a history sent by the caller (for example a
-  SCADA historian export). The payload is schema-checked before use.
+  SCADA historian export). The payload contract is strict: UTC (offsets are
+  converted), strictly increasing and contiguous 15-minute windows, a missing
+  measurement sent explicitly as ``kwh: null`` (at most 20% of windows, never the
+  last one), no NaN or infinity, at most 8 weeks of windows.
 * ``GET /history``: actual consumption for a time range (for the dashboard).
 * ``GET /monitoring``: latest drift summary and retraining decision.
 * ``GET /metrics``: Prometheus metrics (requests, latency, forecasts, model versions).
+
+Each point of a curve says which model produced it (``model``) and how far it is
+from the forecast origin (``lead``): the first hour of a 24-hour curve comes from
+the 1-hour model, the rest from the 24-hour model (see ``serving/forecaster.py``).
 
 Set ``API_KEY`` to require an ``X-API-Key`` header on every endpoint except
 ``/health`` and ``/metrics``.
@@ -20,7 +27,7 @@ from __future__ import annotations
 import os
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Literal
 
 import pandas as pd
@@ -33,25 +40,35 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.responses import Response
 
 from energy_forecast import __version__
 from energy_forecast.config import Params, load_params
 from energy_forecast.pipeline import load_series
-from energy_forecast.serving.forecaster import Forecaster, HistoryError, load_forecaster
+from energy_forecast.serving.forecaster import (
+    Forecaster,
+    HistoryError,
+    forecast_curve,
+    load_forecaster,
+)
 from energy_forecast.utils import get_logger, read_json
 
 log = get_logger(__name__)
 UNIT = "kWh per 15-minute window"
+STEP = timedelta(minutes=15)
+MAX_HISTORY = 96 * 7 * 8  # eight weeks of windows
+MAX_MISSING_SHARE = 0.2
 
 
 class Point(BaseModel):
     """One forecast window."""
 
     time: datetime
+    lead: int = Field(description="Windows after the forecast origin (1 = next 15 minutes)")
     kwh: float = Field(description="Energy imported from the grid during the window")
     kw_avg: float = Field(description="Average power over the window")
+    model: str = Field(description="Horizon of the model that produced this window")
 
 
 class ModelInfo(BaseModel):
@@ -66,34 +83,66 @@ class ModelInfo(BaseModel):
 
 
 class ForecastResponse(BaseModel):
-    """A forecast curve."""
+    """A forecast curve. ``as_of`` is the forecast origin: the last known window."""
 
     horizon: str
     as_of: datetime
     unit: str = UNIT
     model: ModelInfo
+    models: list[ModelInfo] = Field(description="Every model that contributed to the curve")
     points: list[Point]
 
 
 class HistoryPoint(BaseModel):
-    """One observed window sent by a client."""
+    """One observed window sent by a client.
+
+    ``time`` is the window start. A timestamp with an offset is converted to UTC; one
+    without is read as UTC. ``kwh`` is ``null`` for a window that was not measured.
+    """
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     time: datetime
-    kwh: float | None = Field(default=None, ge=0, le=500)
+    kwh: float | None = Field(
+        default=..., ge=0, le=500, description="Measured energy, or null if not measured"
+    )
 
     @field_validator("time")
     @classmethod
-    def _on_grid(cls, v: datetime) -> datetime:
+    def _utc_on_grid(cls, v: datetime) -> datetime:
+        if v.tzinfo is not None:
+            v = v.astimezone(timezone.utc).replace(tzinfo=None)
         if v.minute % 15 or v.second or v.microsecond:
             raise ValueError("time must be the start of a 15-minute window")
-        return v.replace(tzinfo=None)
+        return v
 
 
 class ForecastRequest(BaseModel):
-    """Forecast from a client-supplied history."""
+    """Forecast from a client-supplied history: contiguous windows, oldest first."""
 
     horizon: str = "d1"
-    history: list[HistoryPoint] = Field(min_length=1)
+    history: list[HistoryPoint] = Field(min_length=2, max_length=MAX_HISTORY)
+
+    @model_validator(mode="after")
+    def _contiguous(self) -> "ForecastRequest":
+        times = [p.time for p in self.history]
+        for a, b in zip(times, times[1:]):
+            if b <= a:
+                raise ValueError(f"history must be strictly increasing: {b} follows {a}")
+            if b - a != STEP:
+                raise ValueError(
+                    f"history must be contiguous 15-minute windows ({a} -> {b}); "
+                    "send unmeasured windows with kwh: null"
+                )
+        missing = sum(p.kwh is None for p in self.history)
+        if missing > MAX_MISSING_SHARE * len(self.history):
+            raise ValueError(
+                f"{missing} of {len(self.history)} windows are null "
+                f"(at most {MAX_MISSING_SHARE:.0%} allowed)"
+            )
+        if self.history[-1].kwh is None:
+            raise ValueError("the last window (the forecast origin) must be measured")
+        return self
 
 
 def _metrics(registry: CollectorRegistry) -> dict[str, Any]:
@@ -193,25 +242,30 @@ def create_app(params: Params | None = None, source: str | None = None) -> FastA
             raise HTTPException(503, f"model {horizon} is not loaded")
         return fc
 
+    def info(fc: Forecaster) -> ModelInfo:
+        return ModelInfo(
+            horizon=fc.horizon,
+            steps=fc.steps,
+            version=str(fc.meta.get("version", "?")),
+            family=str(fc.meta.get("family", "?")),
+            source=fc.meta.get("source", "local"),
+            test_mae=float(fc.meta["test_mae"]) if fc.meta.get("test_mae") else None,
+        )
+
     def respond(fc: Forecaster, series: pd.Series, as_of: datetime | None) -> ForecastResponse:
         try:
-            out = fc.forecast(series, as_of=pd.Timestamp(as_of) if as_of else None)
+            out = forecast_curve(
+                state["models"], fc.horizon, series, pd.Timestamp(as_of) if as_of else None
+            )
         except HistoryError as exc:
             raise HTTPException(422, str(exc)) from exc
-        source = fc.meta.get("source", "local")
-        m["forecasts"].labels(fc.horizon, source).inc()
+        m["forecasts"].labels(fc.horizon, fc.meta.get("source", "local")).inc()
         m["next_kwh"].labels(fc.horizon).set(float(out["kwh"].iloc[0]))
         return ForecastResponse(
             horizon=fc.horizon,
             as_of=out["time"].iloc[0] - pd.Timedelta("15min"),
-            model=ModelInfo(
-                horizon=fc.horizon,
-                steps=fc.steps,
-                version=str(fc.meta.get("version", "?")),
-                family=str(fc.meta.get("family", "?")),
-                source=source,
-                test_mae=float(fc.meta["test_mae"]) if fc.meta.get("test_mae") else None,
-            ),
+            model=info(fc),
+            models=[info(state["models"][h]) for h in dict.fromkeys(out["model"])],
             points=[Point.model_validate(r) for r in out.to_dict(orient="records")],
         )
 
@@ -257,10 +311,8 @@ def create_app(params: Params | None = None, source: str | None = None) -> FastA
     def forecast_payload(req: ForecastRequest) -> ForecastResponse:
         """Forecast from a history in the request body."""
         fc = forecaster(req.horizon)
-        times = [h.time for h in req.history]
-        if len(set(times)) != len(times):
-            raise HTTPException(422, "history has duplicate windows")
-        series = pd.Series([h.kwh for h in req.history], index=pd.DatetimeIndex(times), dtype=float)
+        times = pd.DatetimeIndex([h.time for h in req.history])
+        series = pd.Series([h.kwh for h in req.history], index=times, dtype=float)
         return respond(fc, series, None)
 
     @app.get("/history", dependencies=[Depends(require_key)])

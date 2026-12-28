@@ -153,8 +153,8 @@ stages:
       nfiles: 2
     - path: src/energy_forecast/models
       hash: md5
-      md5: 8d92e46f0437299a7c6cf3bb8a630cb0.dir
-      size: 33373
+      md5: daeb7b3323262ac3fb38b78073ea5d5e.dir
+      size: 40470
       nfiles: 6
     params:
       params.yaml:
@@ -206,35 +206,36 @@ stages:
           min_improvement_vs_production: 0.0
         split:
           train_end: '2025-08-31 23:45:00'
+          promotion_start: '2025-10-18 00:00:00'
           val_end: '2025-10-31 23:45:00'
           n_folds: 4
     outs:
     - path: models
       hash: md5
-      md5: c76f7026c623b6e42687cd057555f0e9.dir
-      size: 65139446
+      md5: 3ece40d875e3b4978b55324d81f1cb3d.dir
+      size: 12693990
       nfiles: 4
     - path: reports/figures
       hash: md5
-      md5: 1c00b1831bddb54d4710f866a32b1dcf.dir
-      size: 403763
+      md5: 41bfd8e922b7d8b3cf67170fe2ac7f1f.dir
+      size: 404069
       nfiles: 4
     - path: reports/metrics/d1.json
       hash: md5
-      md5: aab73e57da793a19c04f617ed306f2de
-      size: 783
+      md5: fcff0184009a6c7e701815ca6616501b
+      size: 1152
     - path: reports/metrics/h1.json
       hash: md5
-      md5: f3779a7c0af8e5fa2e3dc6eebd45f55b
-      size: 768
+      md5: 730720a936347cfd5c45108db5263e04
+      size: 1129
     - path: reports/model_comparison_d1.csv
       hash: md5
-      md5: e30a74749acccedb6fa982c916a7ff80
-      size: 652
+      md5: 27208098b9afab27a1b8e2aa751e01cb
+      size: 869
     - path: reports/model_comparison_h1.csv
       hash: md5
-      md5: 545eee6c5de574f049ccc23c70beac21
-      size: 628
+      md5: b665182b76160b150fd87259359e3e71
+      size: 836
   monitor:
     cmd: energy-forecast monitor
     deps:
@@ -245,8 +246,8 @@ stages:
       nfiles: 2
     - path: models
       hash: md5
-      md5: c76f7026c623b6e42687cd057555f0e9.dir
-      size: 65139446
+      md5: 3ece40d875e3b4978b55324d81f1cb3d.dir
+      size: 12693990
       nfiles: 4
     - path: src/energy_forecast/monitoring
       hash: md5
@@ -263,7 +264,7 @@ stages:
     outs:
     - path: reports/monitoring/drift_report.html
       hash: md5
-      md5: eacd7adfe7fdfe918fc8d4d378f21d72
+      md5: 06fb7d2412eac2895df6f0b8f45ece68
       size: 4635845
     - path: reports/monitoring/drift_timeline.csv
       hash: md5
@@ -271,7 +272,7 @@ stages:
       size: 239
     - path: reports/monitoring/retrain_decision.json
       hash: md5
-      md5: 13506bac5fe6d41d8c92dc5d91b5ac21
+      md5: 8020ab417a01c2f94c945b53b9a5db4c
       size: 646
   eda:
     cmd: energy-forecast eda
