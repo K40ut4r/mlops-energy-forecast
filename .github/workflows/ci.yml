@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "v2/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
+jobs:
+  quality:
+    name: Lint and types (pre-commit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - uses: pre-commit/action@v3.0.1
+
+  test:
+    name: Tests (coverage >= 80 %)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
+      - run: pip install -e ".[ml,api,dashboard,dev]"
+      - run: pytest --cov --cov-report=term --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        with: {name: coverage, path: coverage.xml}
+
+  pipeline:
+    name: Pipeline smoke test (synthetic data)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
+      - run: pip install -e ".[ml,api]"
+      - name: Run every stage on a synthetic star schema
+        run: |
+          export ENERGY_PARAMS=$(python -m energy_forecast.synthetic "$RUNNER_TEMP/synth")
+          for stage in ingest validate clean features train monitor; do
+            echo "::group::$stage"; energy-forecast $stage; echo "::endgroup::"
+          done
+          echo "### Synthetic pipeline" >> "$GITHUB_STEP_SUMMARY"
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, os
+          root = os.path.dirname(os.environ["ENERGY_PARAMS"])
+          for h in ("h1", "d1"):
+              m = json.load(open(f"{root}/reports/metrics/{h}.json"))
+              print(f"- {h}: registered **{m['registered']}** v{m['production_version']}, "
+                    f"test MAE {m['test_mae']} (persistence {m['persistence_test_mae']})")
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-pipeline
+          path: ${{ runner.temp }}/synth/reports
+
+  docker:
+    name: Docker build and deployment test
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
+      - run: docker compose config --quiet
+      - run: docker build -f docker/Dockerfile -t energy-forecast:ci .
+      - name: Train on synthetic data (models served from the local export)
+        run: |
+          pip install -e ".[ml,api]" httpx
+          export ENERGY_PARAMS=$(python -m energy_forecast.synthetic "$RUNNER_TEMP/synth")
+          for stage in ingest validate clean features train monitor; do energy-forecast $stage; done
+          chmod -R a+rX "$RUNNER_TEMP/synth"
+      - name: Run the container
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -v "$RUNNER_TEMP/synth:/app/project:ro" -e MODEL_SOURCE=local energy-forecast:ci
+      - run: python scripts/deployment_test.py http://localhost:8000
+      - if: failure()
+        run: docker logs api
+
+  airflow:
+    name: Airflow DAG integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
+      - name: Install Airflow (with its constraints) and the package
+        run: |
+          pip install "apache-airflow==3.1.5" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.5/constraints-3.12.txt"
+          pip install -e ".[ml]" pytest
+      - run: airflow db migrate
+        env: {AIRFLOW_HOME: "${{ runner.temp }}/airflow"}
+      - run: pytest tests/test_dags.py -p no:cacheprovider -o addopts=""
+        env: {AIRFLOW_HOME: "${{ runner.temp }}/airflow"}

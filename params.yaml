@@ -1,0 +1,85 @@
+# Single source of truth for the pipeline. DVC tracks every key used by a stage,
+# so changing a value here re-runs exactly the stages that depend on it.
+
+data:
+  repo: renumics/industrial-asset-level-electrical-energy-dataset
+  revision: 244cc67a7632f74c429be016555493aba5b54978   # pinned commit, Hugging Face mirror
+  raw_dir: data/raw/industrial-energy
+  files:                                                # path -> sha256
+    dim/dim_asset.parquet: b0474d422ad117b39b251ac81165562529e67f70f31156e9ccf79d8436293574
+    dim/dim_signal_info.parquet: f7ac757c2c1c50a0295eaea831d8c9cdfa8d41e212d1dacd49d13bb04b8a8144
+    dim/dim_observation_window.parquet: 2cdab0ed3a3aebfa4a6ad871ed0fa824b08bdcc8659420f4d88a21aacd288b23
+    fact/fact_data_quality_event.parquet: 942da42a7d46efcb622bd39a33e6d3e4eeb116c06e548adc18294e51b31097ec
+    fact/fact_energy_15m.parquet: c4946cd9909cbce5d215e261ce27a702b131b6337dfac69bae7ee9ff4148d19a
+  processed_path: data/processed/target_15m.parquet
+  features_dir: data/features
+
+target:
+  asset_id: mi_a              # grid import meter = net facility consumption
+  signal_name: energy_kwh_15m
+  phase: ALL
+  freq: 15min
+
+clean:
+  min_kwh: 0.0                # supply meter is signed; a negative value would mean export
+  max_kwh: 500.0              # 2 MW average: far above the 148 kWh observed maximum
+  require_reliable_window: true
+
+split:                        # chronological, never shuffled
+  train_end: "2025-08-31 23:45:00"   # end of the first training window
+  val_end: "2025-10-31 23:45:00"     # Sep-Oct = walk-forward validation, Nov-Dec = test
+  n_folds: 4                         # four ~15-day expanding-window folds
+
+horizons:                     # name -> steps of 15 min ahead
+  h1: 4                       # next hour, operations
+  d1: 96                      # day ahead, planning
+
+features:
+  lags: [1, 2, 3, 4, 8, 12, 96, 97, 192, 672]
+  rolling_windows: [4, 16, 96, 672]
+  holidays_country: IE
+
+models:
+  random_state: 42
+  # Progressive order: baselines -> linear -> random forest -> xgboost.
+  # Each grid is searched on the validation month; the best configuration is
+  # refitted on train + validation and scored once on the test months.
+  linear_regression:
+    grid:
+      loss: [squared, huber]          # OLS, and Huber which is robust to outliers
+  random_forest:
+    grid:
+      n_estimators: [200]
+      max_depth: [12, 16]
+      min_samples_leaf: [5, 20]
+      max_features: [0.5]
+  xgboost:
+    grid:
+      objective: ["reg:squarederror", "reg:absoluteerror"]
+      n_estimators: [400, 800]
+      max_depth: [4, 6]
+      learning_rate: [0.05]
+      min_child_weight: [20]
+      subsample: [0.8]
+      colsample_bytree: [0.8]
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  artifact_root: mlartifacts
+  experiment: smart-energy-forecast
+  registered_model_prefix: energy-forecast
+
+registry:
+  require_beats_baseline: true      # candidate must beat persistence on test MAE
+  min_improvement_vs_production: 0.0
+
+monitoring:
+  reference: train
+  current_days: 14                  # most recent window compared against the reference
+  drift_share_alert: 0.5
+  mae_degradation_alert: 0.25       # retrain when recent MAE is 25 % worse than test MAE
+
+assistant:
+  base_url: http://localhost:11434
+  models: [qwen3.5:4b, phi4-mini:latest]   # best first; see docs/assistant.md
+  timeout_s: 120

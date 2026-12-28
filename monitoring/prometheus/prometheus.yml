@@ -1,12 +1,11 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
 
 scrape_configs:
-  - job_name: 'energy-api'
-    static_configs:
-      - targets: ['api:8000']
+  - job_name: energy-api
     metrics_path: /metrics
-
-  - job_name: 'mlflow'
     static_configs:
-      - targets: ['mlflow:5000']
+      - targets: ["api:8000"]
+        labels:
+          service: smart-energy-forecast

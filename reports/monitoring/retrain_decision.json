@@ -1,0 +1,33 @@
+{
+  "retrain": true,
+  "reasons": [
+    "drift share 1.00 >= 0.5",
+    "MAE 31.58 is +95% vs test 16.22 (alert at +25%)"
+  ],
+  "drift_share": 1.0,
+  "recent_mae": 31.5767,
+  "reference_mae": 16.2217,
+  "mae_degradation": 0.9466,
+  "horizon": "d1",
+  "model_version": 3,
+  "current_window": [
+    "2025-12-18 00:00:00",
+    "2025-12-31 23:45:00"
+  ],
+  "drifted_columns": [
+    "lag_192",
+    "lag_672",
+    "lag_96",
+    "lag_97",
+    "lag_98",
+    "roll_mean_16",
+    "roll_mean_4",
+    "roll_mean_672",
+    "roll_mean_96",
+    "roll_std_16",
+    "roll_std_672",
+    "roll_std_96",
+    "trend_1",
+    "y"
+  ]
+}

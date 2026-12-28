@@ -1,0 +1,13 @@
+{
+  "suite": "clean",
+  "success": true,
+  "rows": 21449,
+  "evaluated": 6,
+  "successful": 6,
+  "failed": [],
+  "checks": {
+    "aligned_to_grid": true,
+    "monotonic": true,
+    "max_gap_steps": 1
+  }
+}
