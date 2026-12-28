@@ -1,38 +1,31 @@
-# Étape 1 : Build
-FROM python:3.10-slim as builder
+# One image for the API, the dashboard and the MLflow server.
+# The project (params.yaml, data/, models/, reports/) is mounted at /app/project,
+# so the image holds code only and models come from DVC (hybrid inference).
+FROM python:3.12-slim
 
-WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MLFLOW_DISABLE_AGENT_HINT=1 \
+    ENERGY_PARAMS=/app/project/params.yaml \
+    MODEL_SOURCE=auto
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc g++ \
+# libgomp: OpenMP runtime for XGBoost and scikit-learn; curl: health checks
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 curl git \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
-
-# Étape 2 : Runtime
-FROM python:3.10-slim
-
 WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install ".[ml,api,dashboard]"
+COPY dashboard ./dashboard
 
-RUN groupadd -r appuser && useradd -r -g appuser appuser
+RUN useradd --create-home --uid 1000 app && mkdir -p /app/project && chown -R app /app
+USER app
 
-COPY --from=builder /root/.local /home/appuser/.local
-ENV PATH=/home/appuser/.local/bin:$PATH
-
-COPY src/ ./src/
-COPY models/ ./models/
-COPY .env.example ./.env
-
-RUN chown -R appuser:appuser /home/appuser /app
-USER appuser
-
-ENV PYTHONPATH=/app
-ENV MODEL_PATH=/app/models/model.pkl
-
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
-
-EXPOSE 8000
-
-CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+EXPOSE 8000 8501
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD curl -fs http://localhost:8000/health || exit 1
+CMD ["uvicorn", "energy_forecast.api.main:app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

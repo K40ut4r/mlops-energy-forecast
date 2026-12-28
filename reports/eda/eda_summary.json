@@ -1,0 +1,26 @@
+{
+  "mean_kw_weekday": 269.7,
+  "mean_kw_weekend": 138.5,
+  "weekend_vs_weekday": -0.486,
+  "weekday_peak_hour_utc": 7,
+  "autocorrelation": {
+    "lag_1": 0.967,
+    "lag_4": 0.91,
+    "lag_96": 0.548,
+    "lag_672": 0.649
+  },
+  "monthly_kwh": {
+    "2025-05": 41826.0,
+    "2025-06": 130203.0,
+    "2025-07": 145813.0,
+    "2025-08": 134142.0,
+    "2025-09": 171001.0,
+    "2025-10": 210451.0,
+    "2025-11": 210089.0,
+    "2025-12": 185088.0
+  },
+  "max_kwh_per_window": 147.83,
+  "pv_share_of_grid_import": 0.00024,
+  "assets": 43,
+  "target_stream_start": "2025-05-22 13:45:00"
+}

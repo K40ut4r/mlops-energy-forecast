@@ -1,94 +1,316 @@
 schema: '2.0'
 stages:
-  load_data:
-    cmd: python src/data/ingestion.py
-    deps:
-    - path: data/raw/household_power_consumption.txt
-      hash: md5
-      md5: e05286cd4a257d80c3f0407b350df7dd
-      size: 132960755
-    - path: src/data/ingestion.py
-      hash: md5
-      md5: e9a9dd4ad116396d32ce86870aab1600
-      size: 4333
+  ingest:
+    cmd: energy-forecast ingest
+    params:
+      params.yaml:
+        data.files:
+          dim/dim_asset.parquet: 
+            b0474d422ad117b39b251ac81165562529e67f70f31156e9ccf79d8436293574
+          dim/dim_signal_info.parquet: 
+            f7ac757c2c1c50a0295eaea831d8c9cdfa8d41e212d1dacd49d13bb04b8a8144
+          dim/dim_observation_window.parquet: 
+            2cdab0ed3a3aebfa4a6ad871ed0fa824b08bdcc8659420f4d88a21aacd288b23
+          fact/fact_data_quality_event.parquet: 
+            942da42a7d46efcb622bd39a33e6d3e4eeb116c06e548adc18294e51b31097ec
+          fact/fact_energy_15m.parquet: 
+            c4946cd9909cbce5d215e261ce27a702b131b6337dfac69bae7ee9ff4148d19a
+        data.repo: renumics/industrial-asset-level-electrical-energy-dataset
+        data.revision: 244cc67a7632f74c429be016555493aba5b54978
     outs:
-    - path: data/processed/raw_loaded.parquet
+    - path: data/raw/industrial-energy
       hash: md5
-      md5: fe0e941e18be723a4f62a27308d38114
-      size: 25065966
-  clean_data:
-    cmd: python src/data/cleaning.py
+      md5: 2cea5e9814c1789992ef6d4a127992ad.dir
+      size: 79481338
+      nfiles: 5
+  validate:
+    cmd: energy-forecast validate
     deps:
-    - path: data/processed/raw_loaded.parquet
+    - path: data/raw/industrial-energy
       hash: md5
-      md5: fe0e941e18be723a4f62a27308d38114
-      size: 25065966
-    - path: src/data/cleaning.py
+      md5: 2cea5e9814c1789992ef6d4a127992ad.dir
+      size: 79481338
+      nfiles: 5
+    - path: src/energy_forecast/data/load.py
       hash: md5
-      md5: d52c6adfc1ee2febe2c3a0b4c969c47f
-      size: 7047
+      md5: 3a5ce901d050a691c8ebd1b6a5bf4e4e
+      size: 3124
+    - path: src/energy_forecast/data/validate.py
+      hash: md5
+      md5: ec7dced1727a273a085f685ef65289cc
+      size: 7493
+    params:
+      params.yaml:
+        clean:
+          min_kwh: 0.0
+          max_kwh: 500.0
+          require_reliable_window: true
+        target:
+          asset_id: mi_a
+          signal_name: energy_kwh_15m
+          phase: ALL
+          freq: 15min
     outs:
-    - path: data/processed/cleaned_data.parquet
+    - path: reports/validation/raw.json
       hash: md5
-      md5: 340a20ff9ef8a60cbc73f0d1d169a0b8
-      size: 33013701
-  build_features:
-    cmd: python src/features/build_features.py
+      md5: 24b1c07065d575f8c4f0d1b1e1c6cb23
+      size: 221
+  clean:
+    cmd: energy-forecast clean
     deps:
-    - path: data/processed/cleaned_data.parquet
+    - path: data/raw/industrial-energy
       hash: md5
-      md5: 340a20ff9ef8a60cbc73f0d1d169a0b8
-      size: 33013701
-    - path: src/features/build_features.py
+      md5: 2cea5e9814c1789992ef6d4a127992ad.dir
+      size: 79481338
+      nfiles: 5
+    - path: reports/validation/raw.json
       hash: md5
-      md5: 59a1b90fd5d31b9c3037101e28630300
-      size: 10993
+      md5: 24b1c07065d575f8c4f0d1b1e1c6cb23
+      size: 221
+    - path: src/energy_forecast/data/clean.py
+      hash: md5
+      md5: b9de3ad6c241cd51d96fe1cfefc1ccd6
+      size: 3589
+    params:
+      params.yaml:
+        clean:
+          min_kwh: 0.0
+          max_kwh: 500.0
+          require_reliable_window: true
+        target:
+          asset_id: mi_a
+          signal_name: energy_kwh_15m
+          phase: ALL
+          freq: 15min
     outs:
-    - path: data/featured/features.parquet
+    - path: data/processed/target_15m.parquet
       hash: md5
-      md5: 3ba5824e7bfe110757a487b526fc3d69
-      size: 5263013
-  train_model:
-    cmd: python src/models/train.py
+      md5: ba3ac65940e05c216a854268ffbe66e7
+      size: 406025
+    - path: reports/data/clean_summary.json
+      hash: md5
+      md5: 97961e0d763f2da3568ed93c85eebadf
+      size: 307
+    - path: reports/validation/clean.json
+      hash: md5
+      md5: 0e14b79e0626046ba39ce6d34fac4c26
+      size: 219
+  features:
+    cmd: energy-forecast features
     deps:
-    - path: configs/model_config.yaml
+    - path: data/processed/target_15m.parquet
       hash: md5
-      md5: 298abf70ba1d1eaa2a0fd3dc3c79db91
-      size: 754
-    - path: data/featured/features.parquet
+      md5: ba3ac65940e05c216a854268ffbe66e7
+      size: 406025
+    - path: src/energy_forecast/features/build.py
       hash: md5
-      md5: 3ba5824e7bfe110757a487b526fc3d69
-      size: 5263013
-    - path: src/models/train.py
-      hash: md5
-      md5: 184ee79e8253193aeb73ef65d7369a6d
-      size: 7924
+      md5: a98771ed8df2b546749fcaa04e781ec0
+      size: 5369
+    params:
+      params.yaml:
+        features:
+          lags:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 8
+          - 12
+          - 96
+          - 97
+          - 192
+          - 672
+          rolling_windows:
+          - 4
+          - 16
+          - 96
+          - 672
+          holidays_country: IE
+        horizons:
+          h1: 4
+          d1: 96
     outs:
-    - path: metrics/train_metrics.json
+    - path: data/features
       hash: md5
-      md5: dd1cc4c53515648bae88cb67ba8b103c
-      size: 81
-    - path: models/model.pkl
+      md5: c910241a54eb8ee3ada229de2545f609.dir
+      size: 6829343
+      nfiles: 2
+    - path: reports/validation/features_d1.json
       hash: md5
-      md5: 7e34c095e0bc51b8b589642ad25a7d37
-      size: 464949
-  evaluate_model:
-    cmd: python src/models/evaluate.py
+      md5: c28327b1b222cd87d6a0891f47dcec12
+      size: 169
+    - path: reports/validation/features_h1.json
+      hash: md5
+      md5: 8b7548128b236fc0d87b5502266dc537
+      size: 169
+  train:
+    cmd: energy-forecast train
     deps:
-    - path: data/featured/features.parquet
+    - path: data/features
       hash: md5
-      md5: 3ba5824e7bfe110757a487b526fc3d69
-      size: 5263013
-    - path: models/model.pkl
+      md5: c910241a54eb8ee3ada229de2545f609.dir
+      size: 6829343
+      nfiles: 2
+    - path: src/energy_forecast/models
       hash: md5
-      md5: 7e34c095e0bc51b8b589642ad25a7d37
-      size: 464949
-    - path: src/models/evaluate.py
-      hash: md5
-      md5: 110c4c31c5d9f39e77d58dc855ec80b1
-      size: 4714
+      md5: 8d92e46f0437299a7c6cf3bb8a630cb0.dir
+      size: 33373
+      nfiles: 6
+    params:
+      params.yaml:
+        mlflow:
+          tracking_uri: sqlite:///mlflow.db
+          artifact_root: mlartifacts
+          experiment: smart-energy-forecast
+          registered_model_prefix: energy-forecast
+        models:
+          random_state: 42
+          linear_regression:
+            grid:
+              loss:
+              - squared
+              - huber
+          random_forest:
+            grid:
+              n_estimators:
+              - 200
+              max_depth:
+              - 12
+              - 16
+              min_samples_leaf:
+              - 5
+              - 20
+              max_features:
+              - 0.5
+          xgboost:
+            grid:
+              objective:
+              - reg:squarederror
+              - reg:absoluteerror
+              n_estimators:
+              - 400
+              - 800
+              max_depth:
+              - 4
+              - 6
+              learning_rate:
+              - 0.05
+              min_child_weight:
+              - 20
+              subsample:
+              - 0.8
+              colsample_bytree:
+              - 0.8
+        registry:
+          require_beats_baseline: true
+          min_improvement_vs_production: 0.0
+        split:
+          train_end: '2025-08-31 23:45:00'
+          val_end: '2025-10-31 23:45:00'
+          n_folds: 4
     outs:
-    - path: metrics/test_metrics.json
+    - path: models
       hash: md5
-      md5: 500ad25f3aab86c73f96bd634b414a50
-      size: 126
+      md5: c76f7026c623b6e42687cd057555f0e9.dir
+      size: 65139446
+      nfiles: 4
+    - path: reports/figures
+      hash: md5
+      md5: 1c00b1831bddb54d4710f866a32b1dcf.dir
+      size: 403763
+      nfiles: 4
+    - path: reports/metrics/d1.json
+      hash: md5
+      md5: aab73e57da793a19c04f617ed306f2de
+      size: 783
+    - path: reports/metrics/h1.json
+      hash: md5
+      md5: f3779a7c0af8e5fa2e3dc6eebd45f55b
+      size: 768
+    - path: reports/model_comparison_d1.csv
+      hash: md5
+      md5: e30a74749acccedb6fa982c916a7ff80
+      size: 652
+    - path: reports/model_comparison_h1.csv
+      hash: md5
+      md5: 545eee6c5de574f049ccc23c70beac21
+      size: 628
+  monitor:
+    cmd: energy-forecast monitor
+    deps:
+    - path: data/features
+      hash: md5
+      md5: c910241a54eb8ee3ada229de2545f609.dir
+      size: 6829343
+      nfiles: 2
+    - path: models
+      hash: md5
+      md5: c76f7026c623b6e42687cd057555f0e9.dir
+      size: 65139446
+      nfiles: 4
+    - path: src/energy_forecast/monitoring
+      hash: md5
+      md5: 7c642ffd85eb0b0f22d366a633ebd666.dir
+      size: 8805
+      nfiles: 2
+    params:
+      params.yaml:
+        monitoring:
+          reference: train
+          current_days: 14
+          drift_share_alert: 0.5
+          mae_degradation_alert: 0.25
+    outs:
+    - path: reports/monitoring/drift_report.html
+      hash: md5
+      md5: eacd7adfe7fdfe918fc8d4d378f21d72
+      size: 4635845
+    - path: reports/monitoring/drift_timeline.csv
+      hash: md5
+      md5: e177d0913f4d1163f94d91adfa85f30a
+      size: 239
+    - path: reports/monitoring/retrain_decision.json
+      hash: md5
+      md5: 13506bac5fe6d41d8c92dc5d91b5ac21
+      size: 646
+  eda:
+    cmd: energy-forecast eda
+    deps:
+    - path: data/processed/target_15m.parquet
+      hash: md5
+      md5: ba3ac65940e05c216a854268ffbe66e7
+      size: 406025
+    - path: data/raw/industrial-energy
+      hash: md5
+      md5: 2cea5e9814c1789992ef6d4a127992ad.dir
+      size: 79481338
+      nfiles: 5
+    - path: src/energy_forecast/eda.py
+      hash: md5
+      md5: 32a2851b5a114d24c104b2ae591e0486
+      size: 5096
+    outs:
+    - path: reports/eda/asset_coverage.png
+      hash: md5
+      md5: b3dfb4ecc00fb15722241dc02ae4e245
+      size: 36327
+    - path: reports/eda/autocorrelation.png
+      hash: md5
+      md5: 32c36d32253394087da1bdca9abc7af0
+      size: 43547
+    - path: reports/eda/daily_import.png
+      hash: md5
+      md5: dc4aad3628a780ce89cdf65f79df5be9
+      size: 86079
+    - path: reports/eda/eda_summary.json
+      hash: md5
+      md5: 2d405b210ccf3fa670bc5767ed51f490
+      size: 612
+    - path: reports/eda/profile_by_hour.png
+      hash: md5
+      md5: 99012037575f6f10bc2b73c54ec4b531
+      size: 39813
+    - path: reports/eda/target_distribution.png
+      hash: md5
+      md5: 947fe9e635b513c87ad19e6bdc03e4b5
+      size: 17772

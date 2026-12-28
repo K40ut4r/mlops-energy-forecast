@@ -1,206 +1,180 @@
-# ⚡ Smart Energy Forecast - MLOps
+# ⚡ Smart Energy Forecast
 
-[![CI/CD](https://github.com/K40ut4r/mlops-energy-forecast/actions/workflows/ci_cd_pipeline.yml/badge.svg)](https://github.com/K40ut4r/mlops-energy-forecast/actions/workflows/ci_cd_pipeline.yml)
-[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+**Industrial energy consumption intelligence: facility-level grid import forecasting with a complete MLOps lifecycle.**
 
-Projet MLOps complet de prédiction de consommation électrique domestique (horizon 1h) avec pipeline CI/CD, monitoring et déploiement Docker.
+A manufacturing plant in Ireland (about 150 staff, continuous production) imports its electricity through one grid meter. This project forecasts that import every 15 minutes, **one hour ahead** for operations and **24 hours ahead** for planning. Forecasts are served through a REST API and a dashboard for energy and facility managers. Around the models runs the MLOps tooling that keeps them trustworthy: versioned data, validated batches, tracked experiments, a gated model registry, orchestration, CI/CD, monitoring and retraining.
+
+> Data first, target definition second, model implementation third.
+
+| | |
+|---|---|
+| **Data** | Flynn et al., *Data* 2026, 11(5), 101 · [doi:10.5281/zenodo.19180972](https://doi.org/10.5281/zenodo.19180972) · Hugging Face mirror `renumics/industrial-asset-level-electrical-energy-dataset`, pinned revision, CC BY 4.0 |
+| **Target** | `mi_a` grid import, `energy_kwh_15m`, phase `ALL` (kWh per 15-minute window) |
+| **Horizons** | `h1`: next hour (4 windows) · `d1`: next 24 hours (96 windows) |
+| **Stack** | pandas · scikit-learn · XGBoost · Great Expectations · DVC · MLflow (tracking + registry) · Airflow · FastAPI · Streamlit · Prometheus · Grafana · Evidently · Docker · GitHub Actions · Ollama |
+
+## Results
+
+Every model is compared on the same chronological split. Choices are made by **walk-forward validation** (four expanding-window folds over September and October). The **test** months (November and December 2025) are scored once, at the end.
+
+**Day ahead (`d1`)**, MAE in kWh per 15 min (mean level is about 68):
+
+| Model | Validation MAE | Test MAE | Test MAE, weeks without holidays | Test R² |
+|---|---:|---:|---:|---:|
+| Persistence (same time yesterday) | 21.54 | 20.63 | 20.40 | 0.24 |
+| Seasonal naive (same time last week) | 12.51 | 19.50 | 15.33 | 0.26 |
+| Linear regression | 14.21 | 15.10 | 12.63 | 0.62 |
+| Random forest | 13.36 | 15.58 | 13.56 | 0.59 |
+| XGBoost | 13.76 | 14.86 | 12.44 | 0.62 |
+| **Ensemble (RF + seasonal naive), deployed** | **11.51** | **16.22** | **13.00** | 0.52 |
+
+**Next hour (`h1`)**:
+
+| Model | Validation MAE | Test MAE | Test R² |
+|---|---:|---:|---:|
+| Persistence (value one hour earlier) | 8.53 | 6.43 | 0.91 |
+| Linear regression | 8.06 | 6.67 | 0.92 |
+| Random forest | 7.53 | 6.69 | 0.92 |
+| XGBoost | 7.55 | 6.72 | 0.92 |
+| **Ensemble (RF + persistence), deployed** | **7.47** | **6.38** | **0.93** |
+
+What the numbers say:
+- **Day ahead, learning pays.** The deployed model is 17% better than the best baseline on test, and 15% better on regular weeks.
+- **Next hour, persistence is very hard to beat** (autocorrelation 0.91 at one hour). Every single model lost to it on test. Only the ensemble beat it, by 0.8%.
+- **The registry gate prevents regressions.** In an earlier run, XGBoost won on validation but lost to persistence on test. The gate registered persistence instead.
+- **Christmas is out of distribution.** The shutdown from 24 to 31 December never appears in training, so test MAE is reported with and without holiday weeks. The model's error doubles there, monitoring catches it, and it asks for a retrain.
+- **API latency**: P95 of 79 to 100 ms per forecast, against a target of under 2 s.
+- **LSTM was not used**: tree models are already on par with linear regression on 20k rows, so the data doesn't justify a deep model (see the [model card](docs/model_card.md)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    HF[(Hugging Face<br/>pinned revision)] -->|sha256-checked| ING[ingest]
+    ING --> VAL[validate<br/>Great Expectations]
+    VAL --> CLN[clean<br/>reliability, faults, gaps]
+    CLN --> EDA[eda]
+    CLN --> FEAT[features<br/>leakage-free, h1 / d1]
+    FEAT --> TRAIN[train<br/>walk-forward CV<br/>6 model families]
+    TRAIN -->|runs, metrics, figures| MLF[(MLflow<br/>tracking)]
+    TRAIN -->|staging → gate → production| REG[(MLflow<br/>registry)]
+    TRAIN -->|export| MOD[(models/<br/>DVC)]
+    REG --> API[FastAPI]
+    MOD -. fallback: hybrid inference .-> API
+    API --> DASH[Streamlit dashboard]
+    OLL[Ollama<br/>qwen3.5:4b] --> DASH
+    API -->|/metrics| PROM[Prometheus] --> GRAF[Grafana]
+    FEAT --> MON[monitor<br/>Evidently drift +<br/>accuracy check]
+    MOD --> MON
+    MON -->|retrain?| AIR[Airflow<br/>monitoring DAG] -->|trigger| TRAINDAG[Airflow<br/>training DAG]
+```
+
+The same stage functions (`src/energy_forecast/pipeline.py`) are called by **DVC** (`dvc repro`), **Airflow** (the two DAGs) and the **CLI** (`energy-forecast <stage>`). All three run exactly the same pipeline.
+
+## Quick start (Windows, no Docker needed)
+
+```powershell
+conda create -y -n energy python=3.12
+conda activate energy
+pip install -e ".[ml,api,dashboard,dev]"
+dvc repro                     # download (80 MB, checksum-verified) -> validate -> clean -> eda -> features -> train -> monitor
+```
+
+Then, in two terminals:
+
+```powershell
+uvicorn energy_forecast.api.main:app --factory --port 8000
+```
+
+```powershell
+streamlit run dashboard/app.py
+```
+
+- API docs: http://localhost:8000/docs
+- Dashboard: http://localhost:8501. It uses the API and falls back to local inference if the API isn't running.
+- MLflow UI: `mlflow ui --backend-store-uri sqlite:///mlflow.db`, then http://localhost:5000.
+- Assistant: install [Ollama](https://ollama.com), then run `ollama pull qwen3.5:4b`. phi4-mini is the fallback.
+
+Example request:
+
+```powershell
+curl "http://localhost:8000/forecast?horizon=d1&as_of=2025-12-12T07:45:00"
+```
+
+The dataset ends on 31 December 2025, so `as_of` replays the forecast that would have been made at any past moment. The dashboard overlays what really happened next.
+
+## Full stack with Docker
+
+```powershell
+dvc pull                      # or dvc repro
+docker compose up -d --build
+```
+
+| Service | URL |
+|---|---|
+| API | http://localhost:8000/docs |
+| Dashboard | http://localhost:8501 |
+| MLflow | http://localhost:5000 |
+| Airflow | http://localhost:8080 (user `admin`, password in `airflow/standalone_admin_password.txt`) |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 (`admin`/`admin`, dashboard *Smart Energy Forecast*) |
+
+In Docker, Airflow trains against the MLflow server. The API serves the registry's `production` model when there is one, and otherwise the DVC export in `models/`: that's hybrid inference.
+
+## The MLOps lifecycle, phase by phase
+
+| Phase | Where |
+|---|---|
+| 1. Framing: users, FR/NFR, KPIs | [docs/requirements.md](docs/requirements.md) |
+| 2. Data: ingestion, EDA, cleaning, features, DVC | `data/`, [data card](docs/data_card.md), `dvc.yaml`, `reports/eda/` |
+| 3. Experiments, tuning, tracking | `models/train.py`, MLflow experiment `smart-energy-forecast` |
+| 4. Orchestration | `airflow/dags/energy_forecast_dags.py` (training and monitoring DAGs) |
+| 5. Validation and quality | Great Expectations suites, 69 pytest tests (97% coverage), pre-commit (Black, isort, Flake8, MyPy), registry gate |
+| 6. CI/CD and serving | `.github/workflows/ci.yml`, `continuous-training.yml`, FastAPI, Docker |
+| 7. Monitoring | Prometheus metrics, Grafana dashboard, Evidently drift (PSI), accuracy degradation check |
+| 8. Governance and feedback | lineage tags on every model version, retrain decision, monitoring DAG that triggers retraining |
+
+[docs/report_guide.md](docs/report_guide.md) maps every section the report requires to the file, figure or command that supports it.
+
+## Project layout
+
+```
+params.yaml              all settings (DVC-tracked parameters)
+dvc.yaml / dvc.lock      reproducible pipeline
+src/energy_forecast/
+  data/                  ingest (sha256), load (star schema), validate (GE), clean
+  features/build.py      leakage-free lags, rolling stats, calendar, Irish holidays
+  models/                split (walk-forward), estimators, metrics, train, registry
+  serving/forecaster.py  hybrid model loading and forecast curves
+  monitoring/drift.py    Evidently drift, degradation, retrain decision
+  api/main.py            FastAPI + Prometheus metrics
+  assistant/             Ollama client and computed facts
+  eda.py, pipeline.py, cli.py, synthetic.py
+dashboard/app.py         Streamlit dashboard (EN/FR)
+airflow/dags/            training and monitoring DAGs
+monitoring/              Prometheus config, Grafana provisioning and dashboard
+docker/, docker-compose.yml
+tests/                   unit, leakage, split, pipeline, API and DAG tests
+reports/                 metrics, figures, validation and monitoring outputs (git)
+```
+
+## Tests and quality
+
+```powershell
+pytest --cov                  # 69 tests, coverage gate 80% (currently 97%)
+pre-commit run -a             # Black, isort, Flake8, MyPy and file hygiene
+```
+
+The tests run the real pipeline on a synthetic dataset in the same star-schema format (`energy_forecast.synthetic`), so CI never needs the download. They include the classic ML-bug tests: future values that must not change past features, a shuffled split that would leak, and the loader picking only the target meter.
+
+## Scope
+
+In scope: facility-level forecasting, baseline comparison, monitoring and retraining. Out of scope (spec exclusions): machine-level predictions, equipment control, real-time PLC/SCADA integration, cost-savings estimates, and anomaly detection (planned as a later phase).
+
+## Citation
+
+Flynn et al., *Data* 2026, 11(5), 101. doi:10.3390/data11050101. Dataset: doi:10.5281/zenodo.19180972, licensed CC BY 4.0.
 
 ---
 
-## 📊 Dataset
-
-- **Source** : [UCI Machine Learning Repository](https://archive.ics.uci.edu/ml/datasets/individual+household+electric+power+consumption)
-- **Période** : Décembre 2006 → Novembre 2010
-- **Taille** : ~2,075,259 lignes (127 Mo)
-- **Lieu** : Sceaux, France
-- **Fréquence** : 1 minute
-- **Cible** : `Global_active_power` (prédiction à horizon 1h)
-
----
-
-## 🏗️ Architecture MLOps
-Data Ingestion → Cleaning → Feature Engineering → Training → Evaluation → API → Monitoring
-↓              ↓              ↓               ↓           ↓         ↓         ↓
-DVC/Airflow   Pandas       Pandas/Sklearn   XGBoost    MLflow   FastAPI  Grafana/Evidently
-
-
-| Composant | Technologie | Rôle |
-|-----------|-------------|------|
-| Orchestration | Apache Airflow | DAGs ETL + entraînement |
-| Data Versioning | DVC | Versionnage du dataset |
-| Feature Store | Pandas/Parquet | Feature engineering anti-leakage |
-| Modélisation | XGBoost + Scikit-learn | Régression consommation |
-| Experiment Tracking | MLflow | Tracking métriques & registry |
-| Serving | FastAPI | API REST temps réel |
-| UI | Streamlit | Dashboard interactif |
-| Monitoring | Evidently + Prometheus | Data drift & performance |
-| Conteneurisation | Docker + Docker Compose | Déploiement portable |
-| CI/CD | GitHub Actions | Tests + Lint + Build Docker |
-
----
-
-## 📁 Structure du projet
-
-mlops-energy-forecast/
-├── .github/
-│   └── workflows/
-│       └── ci_cd_pipeline.yml    # CI/CD GitHub Actions
-├── airflow/
-│   └── dags/
-│       └── pipeline_dag.py       # DAG orchestration
-├── configs/
-│   └── config.yaml               # Configuration centralisée
-├── data/
-│   ├── raw/                      # Données brutes (DVC tracked)
-│   ├── processed/                # Données nettoyées
-│   └── featured/                 # Features prêtes pour le ML
-├── docker/
-│   ├── Dockerfile.api            # Image API FastAPI
-│   └── docker-compose.yml        # Stack complète
-├── models/                       # Modèles sérialisés (DVC tracked)
-├── notebooks/                    # EDA & exploration
-├── src/
-│   ├── api/
-│   │   └── main.py               # API FastAPI
-│   ├── data/
-│   │   ├── ingestion.py          # Téléchargement UCI
-│   │   ├── cleaning.py           # Nettoyage & validation
-│   │   └── validation.py         # Great Expectations
-│   ├── features/
-│   │   └── build_features.py     # Feature engineering (anti-leakage)
-│   ├── models/
-│   │   ├── train.py              # Entraînement XGBoost + MLflow
-│   │   ├── evaluate.py           # Évaluation métriques
-│   │   ├── compare_models.py     # Comparaison modèles
-│   │   └── local_predict.py      # Inférence locale
-│   └── monitoring/
-│       ├── drift_detection.py    # Détection data drift
-│       └── auto_retrain.py       # Retrain automatique
-├── streamlit_app/                # Interface utilisateur
-│   ├── app.py
-│   ├── pages/
-│   │   ├── 01_EDA_Dashboard.py
-│   │   ├── 02_Prediction.py
-│   │   └── 03_Monitoring.py
-│   └── utils/
-│       └── api_client.py
-├── tests/
-│   ├── test_api.py               # Tests API (mock)
-│   ├── test_data.py              # Tests data cleaning
-│   └── test_features.py          # Tests anti data-leakage
-├── requirements.txt              # Dépendances production
-├── requirements-test.txt          # Dépendances tests
-├── pyproject.toml               # Config pytest, black, isort
-└── README.md                     # Ce fichier
-
-
----
-
-## 🚀 Quick Start
-
-### Prérequis
-- Python 3.11
-- Docker & Docker Compose (optionnel)
-- ~4 Go RAM libres
-
-### 1. Installation locale
-
-```bash
-# Cloner le repo
-git clone https://github.com/K40ut4r/mlops-energy-forecast.git
-cd mlops-energy-forecast
-
-# Créer l'environnement
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# Installer les dépendances
-pip install -r requirements.txt
-
-# Installer les dépendances de test (optionnel)
-pip install -r requirements-test.txt
-
-2. Pipeline DVC (Data + Features + Model)
-# Initialiser DVC
-dvc init
-
-# Configurer le remote (local pour test, ou S3/GDrive pour prod)
-dvc remote add -d myremote /tmp/dvc-storage
-# OU
-dvc remote add -d myremote gdrive://YOUR_FOLDER_ID
-
-# Reproduire tout le pipeline
-dvc repro
-
-3. Airflow (Orchestration)
-# Initialiser Airflow
-export AIRFLOW_HOME=$(pwd)/airflow
-airflow db init
-
-# Créer un utilisateur admin (utilisez .env en production !)
-airflow users create \
-  --username admin \
-  --password ${AIRFLOW_ADMIN_PASSWORD:-admin} \
-  --firstname Admin \
-  --lastname User \
-  --role Admin \
-  --email admin@example.com
-
-# Lancer le webserver et le scheduler
-airflow webserver --port 8080 &
-airflow scheduler &
-
-4. MLflow (Tracking)
-mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlruns
-
-5. FastAPI (Serving)
-# Nécessite un modèle entraîné dans models/model.pkl
-uvicorn src.api.main:app --reload --port 8000
-
-6. Streamlit (UI)
-streamlit run streamlit_app/app.py
-
-7. Docker (Stack complète)
-# Lancer toute la stack
-docker-compose -f docker/docker-compose.yml up --build
-
-🧪 Tests
-# Tous les tests avec couverture
-pytest tests/ -v --cov=src --cov-report=term-missing
-
-# Tests spécifiques
-pytest tests/test_api.py -v
-pytest tests/test_features.py -v
-pytest tests/test_data.py -v
-
-🔧 CI/CD Pipeline
-Le pipeline GitHub Actions s'exécute à chaque push/PR :
-| Job              | Rôle                                 | Déclencheur     |
-| ---------------- | ------------------------------------ | --------------- |
-| **test**         | Tests unitaires (mock + échantillon) | Push/PR         |
-| **build-docker** | Build & test image Docker            | Push sur `main` |
-
-Pourquoi pas d'entraînement automatique dans la CI ?
-Le dataset UCI fait 127 Mo (2M+ lignes). L'entraînement XGBoost consomme ~6 Go RAM,
-ce qui dépasse les limites des runners GitHub Actions (7 Go max, risque d'OOM kill).
-La CI valide la qualité du code et la logique sur des échantillons.
-L'entraînement production se fait via dvc repro ou Airflow en local/cloud.
-
-
-🛡️ Anti Data-Leakage
-Le projet implémente des mesures strictes contre le data leakage :
-| Mesure                | Implémentation                                         |
-| --------------------- | ------------------------------------------------------ |
-| **Lags**              | `shift(lag)` avec lag > 0 (données passées uniquement) |
-| **Rolling features**  | `rolling(closed="left")` (fenêtre strictement passée)  |
-| **Split train/test**  | Split temporel `iloc[:split_idx]` (pas de shuffle)     |
-| **Cible**             | `shift(-1)` (valeur future à prédire)                  |
-| **Colonnes risquées** | Suppression de `Sub_metering_total` et dérivées        |
-
-👤 Auteur
-Kaoutar Mezouahi — Projet de fin de module MLOps
-4ème année Ingénierie AI & ML
-
-📄 License
-MIT License
+Kaoutar MEZOUAHI · ISMAGI, AI Engineering (CI2) · MLOps project

@@ -1,0 +1,11 @@
+{
+  "suite": "features",
+  "success": true,
+  "rows": 20485,
+  "evaluated": 29,
+  "successful": 29,
+  "failed": [],
+  "checks": {
+    "monotonic": true
+  }
+}
