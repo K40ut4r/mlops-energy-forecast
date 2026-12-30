@@ -18,8 +18,9 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
+COPY constraints ./constraints
 COPY src ./src
-RUN pip install ".[ml,api,dashboard]"
+RUN pip install -c constraints/model-runtime.txt ".[ml,api,dashboard]"
 COPY dashboard ./dashboard
 
 RUN useradd --create-home --uid 1000 app && mkdir -p /app/project && chown -R app /app

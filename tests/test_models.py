@@ -109,7 +109,9 @@ def test_training_compares_every_family_and_registers(project):
         "xgboost",
         "ensemble",
     }
-    assert m["test_mae"] <= m["persistence_test_mae"]  # the gate never deploys worse than baseline
+    # the gate never deploys a model worse than persistence on the promotion window
+    assert m["promo_mae"] <= m["persistence_promo_mae"]
+    assert "test is report-only" in m["decided_on"]
     for h in project.horizons:
         meta = read_json(project.model_dir(h) / "metadata.json")
         assert meta["run_id"] and meta["data_revision"] == "synthetic"  # lineage
@@ -206,3 +208,76 @@ def test_eda_summary(project):
     assert out["autocorrelation"]["lag_1"] > 0.5
     for fig in ("daily_import", "profile_by_hour", "autocorrelation", "asset_coverage"):
         assert (project.root / "reports/eda" / f"{fig}.png").exists()
+
+
+# ------------------------------------------------- test-set isolation (P0)
+def test_select_and_gate_reads_only_validation_and_promotion_scores():
+    from energy_forecast.models.train import select_and_gate
+
+    rows = {
+        "persistence": {"val_mae": 9.0, "promo_mae": 8.0, "test_mae": 1.0},
+        "xgboost": {"val_mae": 7.0, "promo_mae": 6.0, "test_mae": 99.0},
+    }
+    assert select_and_gate(rows, True)[:2] == ("xgboost", "xgboost")
+    for row in rows.values():  # any test result, same decision
+        row["test_mae"] = -row["test_mae"]
+    assert select_and_gate(rows, True)[:2] == ("xgboost", "xgboost")
+    rows["xgboost"]["promo_mae"] = 8.5  # worse than persistence where it is judged
+    selected, chosen, reason = select_and_gate(rows, True)
+    assert (selected, chosen) == ("xgboost", "persistence") and "promotion window" in reason
+    assert select_and_gate(rows, False)[1] == "xgboost"
+
+
+def test_training_decisions_do_not_depend_on_test_targets(tmp_path):
+    """Corrupting every test target must change test metrics and nothing else."""
+    from energy_forecast import pipeline
+    from energy_forecast.models.train import train_horizon
+    from energy_forecast.synthetic import make_synthetic_project
+
+    out = {}
+    for name in ("clean", "corrupted"):
+        p = load_params(make_synthetic_project(tmp_path / name, days=40))
+        for stage in (pipeline.stage_ingest, pipeline.stage_clean, pipeline.stage_features):
+            stage(p)
+        path = p.features_path("h1")
+        df = pd.read_parquet(path)
+        if name == "corrupted":
+            test = pd.to_datetime(df["time"]) > p.split.val_end
+            df.loc[test, "y"] = df.loc[test, "y"] * 3 + 50
+            df.to_parquet(path)
+        registry.setup_mlflow(p)
+        out[name] = train_horizon(p, "h1", 4)
+
+    a, b = out["clean"], out["corrupted"]
+    for key in ("selected_by_validation", "registered", "reason", "promoted"):
+        assert a["decision"][key] == b["decision"][key], key
+    for fam in a["comparison"]:
+        for col in ("val_mae", "promo_mae", "params"):
+            assert a["comparison"][fam][col] == b["comparison"][fam][col], (fam, col)
+        assert a["comparison"][fam]["test_mae"] != b["comparison"][fam]["test_mae"]
+
+
+def test_promotion_window_is_disjoint_from_folds_and_test(project):
+    from energy_forecast.models.train import _Run
+
+    df = pd.read_parquet(project.features_path("h1"))
+    run = _Run(project, "h1", 4, df, {})
+    last_fold = run.folds[-1][1]["time"].max()
+    assert last_fold < run.promo["time"].min()
+    assert run.promo["time"].max() < run.test["time"].min()
+    assert run.promo["time"].min() >= project.split.promotion_start
+
+
+# ----------------------------------------------------------- new metrics
+def test_wape_and_mase_by_hand():
+    from energy_forecast.models.metrics import mase, naive_scale, regression_report, wape
+
+    y, pred = [10.0, 20.0, 30.0], [12.0, 18.0, 30.0]
+    assert wape(y, pred) == pytest.approx(100 * 4 / 60)
+    scale = naive_scale([10.0, 20.0, 30.0, float("nan")], [8.0, 10.0, 26.0, 1.0])  # |2|,|10|,|4|
+    assert scale == pytest.approx(16 / 3)
+    assert mase(y, pred, scale) == pytest.approx((4 / 3) / (16 / 3))
+    assert "mase" in regression_report(y, pred, scale) and "mase" not in regression_report(y, pred)
+    assert wape([0.0, 0.0], [1.0, 1.0]) == 0.0
+    with pytest.raises(ValueError):
+        mase(y, pred, 0)

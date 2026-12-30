@@ -1,36 +1,47 @@
 {
   "registered": "ensemble",
-  "production_version": 3,
+  "production_version": 4,
   "promoted": true,
-  "test_mae": 16.2217,
-  "test_rmse": 23.6073,
-  "test_smape": 31.7709,
-  "test_r2": 0.5181,
-  "test_mae_regular_weeks": 12.9954,
+  "decided_on": "walk-forward validation + promotion window (test is report-only)",
+  "promo_mae": 10.8218,
+  "persistence_promo_mae": 21.6368,
+  "test_mae": 16.0368,
+  "test_rmse": 23.1793,
+  "test_smape": 31.5847,
+  "test_wape": 23.6182,
+  "test_mase": 0.7848,
+  "test_r2": 0.5354,
+  "test_mae_regular_weeks": 12.8751,
   "persistence_test_mae": 20.6337,
   "families": {
     "ensemble": {
-      "val_mae": 11.5119,
-      "test_mae": 16.2217
+      "val_mae": 11.6715,
+      "promo_mae": 10.8218,
+      "test_mae": 16.0368
     },
     "seasonal_naive": {
-      "val_mae": 12.5051,
+      "val_mae": 12.9382,
+      "promo_mae": 11.0545,
       "test_mae": 19.5013
     },
     "random_forest": {
-      "val_mae": 13.3573,
-      "test_mae": 15.579
+      "val_mae": 13.2277,
+      "promo_mae": 12.6184,
+      "test_mae": 15.1301
     },
     "xgboost": {
-      "val_mae": 13.7624,
-      "test_mae": 14.8579
+      "val_mae": 13.5669,
+      "promo_mae": 12.2617,
+      "test_mae": 15.2824
     },
     "linear_regression": {
-      "val_mae": 14.2145,
+      "val_mae": 14.7903,
+      "promo_mae": 11.4174,
       "test_mae": 15.0978
     },
     "persistence": {
-      "val_mae": 21.5426,
+      "val_mae": 21.52,
+      "promo_mae": 21.6368,
       "test_mae": 20.6337
     }
   }

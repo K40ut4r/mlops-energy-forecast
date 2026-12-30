@@ -168,6 +168,7 @@ def make_synthetic_project(root: Path, days: int = 70, seed: int = 0) -> Path:
         "clean": {"min_kwh": 0.0, "max_kwh": 500.0, "require_reliable_window": True},
         "split": {
             "train_end": str(start + pd.Timedelta(days=int(days * 0.5)) - pd.Timedelta("15min")),
+            "promotion_start": str(end - pd.Timedelta(days=int(days * 0.3))),
             "val_end": str(end - pd.Timedelta(days=int(days * 0.2)) - pd.Timedelta("15min")),
             "n_folds": 2,
         },

@@ -36,6 +36,7 @@ repos:
       - id: mypy
         files: ^src/
         args: ["--config-file=pyproject.toml"]
+        pass_filenames: false  # mypy checks the files listed in pyproject.toml
         additional_dependencies:
           - pydantic>=2.7
           - pandas-stubs

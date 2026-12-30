@@ -1,4 +1,15 @@
-"""Turn a production model and a history into a forecast curve.
+"""Turn production models and a history into a forecast curve.
+
+Forecast origin. Every curve has one origin: the last known window ``T``. A model
+trained for horizon ``h`` uses, for target ``T + k``, only windows at ``T + k - h``
+or earlier, so with ``k <= h`` it never reads anything after ``T``. But the newest
+input of the 24-hour model is 24 hours before its target: for the first windows of
+the curve it would ignore almost a day of data that is already known at ``T``.
+
+:func:`forecast_curve` therefore routes each lead time ``k`` to the model with the
+smallest horizon that still covers it (``h1`` for the first hour, ``d1`` for the
+rest), every model called with the same history and the same origin.
+``tests/test_serving.py`` checks this on a hand-built series.
 
 Hybrid inference: the model is loaded from the MLflow registry (``@production``)
 when a tracking server is reachable, otherwise from the DVC-tracked export in
@@ -72,6 +83,49 @@ class Forecaster:
         X = build_features(s, self.steps, self.params.features, target_times=targets)
         kwh = np.clip(self.model.predict(X), 0, None).round(3)
         return pd.DataFrame({"time": targets, "kwh": kwh, "kw_avg": (kwh * 4).round(2)})
+
+
+def forecast_curve(
+    forecasters: dict[str, Forecaster],
+    horizon: str,
+    series: pd.Series,
+    as_of: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Forecast curve of one horizon, each lead time from the best-suited model.
+
+    Args:
+        forecasters: Loaded models by horizon name.
+        horizon: Requested horizon; it fixes the length of the curve.
+        series: History (see :meth:`Forecaster.forecast`).
+        as_of: Forecast origin; defaults to the last window of ``series``.
+
+    Returns:
+        ``time``, ``lead`` (steps after the origin), ``kwh``, ``kw_avg`` and ``model``
+        (horizon name of the model that produced the window).
+
+    Raises:
+        KeyError: ``horizon`` is not loaded.
+        HistoryError: Not enough history for one of the models.
+    """
+    steps = forecasters[horizon].steps
+    usable = sorted(
+        (fc for fc in forecasters.values() if fc.steps <= steps), key=lambda fc: fc.steps
+    )
+    parts, done, origin = [], 0, None
+    for fc in usable:
+        if fc.steps <= done:
+            continue
+        out = fc.forecast(series, as_of=as_of)
+        first = out["time"].iloc[0] - STEP
+        if origin is None:
+            origin = first
+        if first != origin:  # pragma: no cover - forecast() derives both from the same history
+            raise AssertionError(f"{fc.horizon} forecast from {first}, expected origin {origin}")
+        out.insert(1, "lead", np.arange(1, fc.steps + 1))
+        out["model"] = fc.horizon
+        parts.append(out[out["lead"] > done])
+        done = fc.steps
+    return pd.concat(parts, ignore_index=True)
 
 
 def load_forecaster(p: Params, horizon: str, source: Source = "auto") -> Forecaster:

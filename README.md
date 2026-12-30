@@ -13,38 +13,50 @@ A manufacturing plant in Ireland (about 150 staff, continuous production) import
 | **Horizons** | `h1`: next hour (4 windows) · `d1`: next 24 hours (96 windows) |
 | **Stack** | pandas · scikit-learn · XGBoost · Great Expectations · DVC · MLflow (tracking + registry) · Airflow · FastAPI · Streamlit · Prometheus · Grafana · Evidently · Docker · GitHub Actions · Ollama |
 
+![Dashboard: day-ahead and next-hour forecasts against what really happened](docs/screenshots/dashboard.png)
+
 ## Results
 
-Every model is compared on the same chronological split. Choices are made by **walk-forward validation** (four expanding-window folds over September and October). The **test** months (November and December 2025) are scored once, at the end.
+Every model is compared on the same chronological split, and each period has exactly one job:
 
-**Day ahead (`d1`)**, MAE in kWh per 15 min (mean level is about 68):
+| Period | Dates (2025) | Used for |
+|---|---|---|
+| Initial training | 22 May – 31 Aug | fitting only |
+| **Selection** | 1 Sep – 17 Oct | four expanding-window walk-forward folds: choose hyperparameters and the family |
+| **Promotion** | 18 – 31 Oct | registry gates: beat persistence, and beat the current production configuration refitted on the same data |
+| **Test** | 1 Nov – 31 Dec | scored once, **reported only**. No decision reads it. A test corrupts every test target and checks that all decisions stay identical |
 
-| Model | Validation MAE | Test MAE | Test MAE, weeks without holidays | Test R² |
-|---|---:|---:|---:|---:|
-| Persistence (same time yesterday) | 21.54 | 20.63 | 20.40 | 0.24 |
-| Seasonal naive (same time last week) | 12.51 | 19.50 | 15.33 | 0.26 |
-| Linear regression | 14.21 | 15.10 | 12.63 | 0.62 |
-| Random forest | 13.36 | 15.58 | 13.56 | 0.59 |
-| XGBoost | 13.76 | 14.86 | 12.44 | 0.62 |
-| **Ensemble (RF + seasonal naive), deployed** | **11.51** | **16.22** | **13.00** | 0.52 |
+The deployed model is the chosen configuration refitted on everything up to 31 October.
+
+**Day ahead (`d1`)**, MAE in kWh per 15 min (mean level is about 68). WAPE is the share of energy missed; MASE is scaled by the in-sample error of "same value 24 h earlier":
+
+| Model | Selection MAE | Promotion MAE | Test MAE | Test MAE, weeks without holidays | Test WAPE | Test MASE |
+|---|---:|---:|---:|---:|---:|---:|
+| Persistence (same time yesterday) | 21.52 | 21.64 | 20.63 | 20.40 | 30.4% | 1.01 |
+| Seasonal naive (same time last week) | 12.94 | 11.05 | 19.50 | 15.33 | 28.7% | 0.95 |
+| Linear regression | 14.79 | 11.42 | 15.10 | 12.63 | 22.2% | 0.74 |
+| Random forest | 13.23 | 12.62 | 15.13 | 13.22 | 22.3% | 0.74 |
+| XGBoost | 13.57 | 12.26 | 15.28 | 12.91 | 22.5% | 0.75 |
+| **Ensemble (RF 0.5 + seasonal naive 0.5), deployed** | **11.67** | **10.82** | **16.04** | **12.88** | **23.6%** | **0.78** |
 
 **Next hour (`h1`)**:
 
-| Model | Validation MAE | Test MAE | Test R² |
-|---|---:|---:|---:|
-| Persistence (value one hour earlier) | 8.53 | 6.43 | 0.91 |
-| Linear regression | 8.06 | 6.67 | 0.92 |
-| Random forest | 7.53 | 6.69 | 0.92 |
-| XGBoost | 7.55 | 6.72 | 0.92 |
-| **Ensemble (RF + persistence), deployed** | **7.47** | **6.38** | **0.93** |
+| Model | Selection MAE | Promotion MAE | Test MAE | Test WAPE | Test MASE |
+|---|---:|---:|---:|---:|---:|
+| Persistence (value one hour earlier) | 9.04 | 6.81 | 6.43 | 9.5% | 0.73 |
+| Linear regression | 8.48 | 6.58 | 6.67 | 9.8% | 0.75 |
+| Random forest | 7.97 | 6.10 | 6.69 | 9.9% | 0.75 |
+| XGBoost | 7.94 | 5.97 | 6.72 | 9.9% | 0.76 |
+| **Ensemble (XGBoost 0.7 + persistence 0.3), deployed** | **7.82** | **5.96** | **6.40** | **9.4%** | **0.72** |
 
 What the numbers say:
-- **Day ahead, learning pays.** The deployed model is 17% better than the best baseline on test, and 15% better on regular weeks.
-- **Next hour, persistence is very hard to beat** (autocorrelation 0.91 at one hour). Every single model lost to it on test. Only the ensemble beat it, by 0.8%.
-- **The registry gate prevents regressions.** In an earlier run, XGBoost won on validation but lost to persistence on test. The gate registered persistence instead.
-- **Christmas is out of distribution.** The shutdown from 24 to 31 December never appears in training, so test MAE is reported with and without holiday weeks. The model's error doubles there, monitoring catches it, and it asks for a retrain.
-- **API latency**: P95 of 79 to 100 ms per forecast, against a target of under 2 s.
-- **LSTM was not used**: tree models are already on par with linear regression on 20k rows, so the data doesn't justify a deep model (see the [model card](docs/model_card.md)).
+- **Day ahead, learning pays.** The deployed model is 22% better than persistence and 18% better than last week's profile on test.
+- **The test set is not used to pick the winner.** On test, the single learned models (15.1 to 15.3) do slightly better than the deployed ensemble (16.0). Choosing one of them now would mean selecting on test, which is the bias this protocol exists to prevent. The gap is reported as it is.
+- **Next hour, persistence is very hard to beat** (autocorrelation 0.91 at one hour). On test the deployed ensemble only matches it (6.40 vs 6.43). Its advantage is clear on validation and promotion, not on November–December.
+- **One forecast origin, the best model per lead time.** Every point of a curve uses only data up to the origin. The first hour of a 24-hour curve comes from the 1-hour model, and the rest from the 24-hour model. This lowers the error of those first four windows from about 16 to about 6.4 kWh. Each API point says which model produced it (`model`, `lead`).
+- **Christmas is out of distribution.** The shutdown from 24 to 31 December never appears in training, so test MAE is reported with and without holiday weeks. The model's error nearly doubles there (+91%); monitoring catches it and asks for a retrain.
+- **API latency**: P95 around 0.1 s per forecast, against a target of under 2 s.
+- **LSTM was not used**: tree models perform about the same as linear regression on 20k rows, so the data doesn't justify a deep model (see the [model card](docs/model_card.md)).
 
 ## Architecture
 
@@ -115,11 +127,42 @@ docker compose up -d --build
 | API | http://localhost:8000/docs |
 | Dashboard | http://localhost:8501 |
 | MLflow | http://localhost:5000 |
-| Airflow | http://localhost:8080 (user `admin`, password in `airflow/standalone_admin_password.txt`) |
+| Airflow | http://localhost:8080 (user `admin`, password in `airflow/simple_auth_manager_passwords.json.generated`, git-ignored) |
 | Prometheus | http://localhost:9090 |
 | Grafana | http://localhost:3000 (`admin`/`admin`, dashboard *Smart Energy Forecast*) |
 
 In Docker, Airflow trains against the MLflow server. The API serves the registry's `production` model when there is one, and otherwise the DVC export in `models/`: that's hybrid inference.
+
+### Screenshots of the running stack
+
+Captured from `docker compose up` on the real data (30 Dec 2026).
+
+**Airflow: training DAG.** A successful run of all six stages, from ingestion to monitoring:
+
+![Airflow training DAG run, all tasks successful](docs/screenshots/airflow_training.png)
+![Airflow training DAG graph](docs/screenshots/airflow_training_graph.png)
+
+**Airflow: monitoring DAG and the feedback loop.** Drift was detected, so `decide` took the `trigger_retraining` branch, which started the training DAG:
+
+![Airflow monitoring DAG: drift detected, retraining triggered](docs/screenshots/airflow_monitoring_graph.png)
+
+**MLflow: comparing the six day-ahead model families.** Persistence, seasonal naive, linear regression, random forest, XGBoost and the ensemble, from one training run:
+
+![MLflow run comparison, parallel coordinates](docs/screenshots/mlflow_compare.png)
+![MLflow run comparison, metrics table](docs/screenshots/mlflow_compare_metrics.png)
+
+**MLflow Model Registry.** Each version carries its configuration, promotion and test scores and lineage tags (data revision, feature hash). The `production` alias is the one the API serves:
+
+![MLflow registry: energy-forecast-d1 versions](docs/screenshots/mlflow_models.png)
+
+**Grafana.** Production version, retraining signal, Evidently drift share, request rate, P95 latency, forecasts served:
+
+![Grafana dashboard Smart Energy Forecast](docs/screenshots/grafana.png)
+
+**Prometheus** (API request rate by endpoint) and the **FastAPI** contract:
+
+![Prometheus query of the API request rate](docs/screenshots/prometheus.png)
+![FastAPI Swagger UI](docs/screenshots/api_docs.png)
 
 ## The MLOps lifecycle, phase by phase
 
@@ -129,9 +172,9 @@ In Docker, Airflow trains against the MLflow server. The API serves the registry
 | 2. Data: ingestion, EDA, cleaning, features, DVC | `data/`, [data card](docs/data_card.md), `dvc.yaml`, `reports/eda/` |
 | 3. Experiments, tuning, tracking | `models/train.py`, MLflow experiment `smart-energy-forecast` |
 | 4. Orchestration | `airflow/dags/energy_forecast_dags.py` (training and monitoring DAGs) |
-| 5. Validation and quality | Great Expectations suites, 69 pytest tests (97% coverage), pre-commit (Black, isort, Flake8, MyPy), registry gate |
+| 5. Validation and quality | Great Expectations suites, strict API payload contract, 88 pytest tests (97% coverage), pre-commit (Black, isort, Flake8, MyPy), registry gates on a promotion window |
 | 6. CI/CD and serving | `.github/workflows/ci.yml`, `continuous-training.yml`, FastAPI, Docker |
-| 7. Monitoring | Prometheus metrics, Grafana dashboard, Evidently drift (PSI), accuracy degradation check |
+| 7. Monitoring | Prometheus metrics, Grafana dashboard, Evidently drift (PSI), accuracy degradation check: **historical monitoring and forecast replay** (see Limitations) |
 | 8. Governance and feedback | lineage tags on every model version, retrain decision, monitoring DAG that triggers retraining |
 
 [docs/report_guide.md](docs/report_guide.md) maps every section the report requires to the file, figure or command that supports it.
@@ -161,11 +204,21 @@ reports/                 metrics, figures, validation and monitoring outputs (gi
 ## Tests and quality
 
 ```powershell
-pytest --cov                  # 69 tests, coverage gate 80% (currently 97%)
+pytest --cov                  # 88 tests, coverage gate 80% (currently 97%)
 pre-commit run -a             # Black, isort, Flake8, MyPy and file hygiene
 ```
 
 The tests run the real pipeline on a synthetic dataset in the same star-schema format (`energy_forecast.synthetic`), so CI never needs the download. They include the classic ML-bug tests: future values that must not change past features, a shuffled split that would leak, and the loader picking only the target meter.
+
+## Limitations and roadmap
+
+This is a portfolio project on a **historical** dataset, and some parts are honestly not production yet:
+
+- **Monitoring is historical.** The dataset ends on 31 December 2025. Drift and accuracy checks replay past periods, so this is *historical monitoring and forecast replay*, not live monitoring. A production version would log every served prediction (`prediction_id`, `forecast_origin`, `target_timestamp`, `predicted_kwh`, `model_version`, `horizon`), join the actual measurements when they arrive, and track the real error by model version and horizon. Champion/challenger promotion would then run on those newly labelled observations.
+- **Lead times 5 to 96 share one model.** A day-ahead curve uses the 24-hour model from the second hour on. More horizon buckets (for example 4 h and 12 h) would only need new entries in `params.yaml`.
+- **Deployment defaults are for local development.** Grafana falls back to `admin`, the API key is optional, MLflow uses SQLite and local artifact storage, and every port is exposed. Production would need secrets from a secret manager, mandatory authentication behind a TLS reverse proxy, PostgreSQL and object storage for MLflow, separate dev/staging/prod configurations, and automatic rollback when a new deployment fails its checks.
+- **No explainability yet.** Next steps: feature importance and SHAP for the tree models, plus error analysis by hour, weekday and unusual periods.
+- **Data limits.** About seven months of target history, no weather or production-schedule data, and the Christmas shutdown appears only in the test period.
 
 ## Scope
 

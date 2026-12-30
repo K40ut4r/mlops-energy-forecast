@@ -33,6 +33,9 @@ DEFAULT_ARGS = {
     "retry_delay": timedelta(minutes=5),
 }
 TRAINING_DAG = "energy_forecast_training"
+# Every task returns one summary dict, stored as a single XCom. With a ``-> dict``
+# annotation TaskFlow would otherwise push each key as its own XCom, and keys such
+# as "dim/dim_asset.parquet" break the Airflow 3 execution API (HTTP 404).
 
 
 def _params():
@@ -54,40 +57,40 @@ def _params():
 def energy_forecast_training():
     """Full retraining pipeline."""
 
-    @task
+    @task(multiple_outputs=False)
     def ingest() -> dict:
         from energy_forecast.pipeline import stage_ingest
 
         return stage_ingest(_params())
 
-    @task
+    @task(multiple_outputs=False)
     def validate_raw() -> dict:
         from energy_forecast.pipeline import stage_validate_raw
 
         summary = stage_validate_raw(_params())
         return {"success": summary["success"], "rows": summary["rows"]}
 
-    @task
+    @task(multiple_outputs=False)
     def clean() -> dict:
         from energy_forecast.pipeline import stage_clean
 
         report = stage_clean(_params())
         return {"usable_pct": report["usable_pct"], "windows": report["windows"]}
 
-    @task
+    @task(multiple_outputs=False)
     def build_features() -> dict:
         from energy_forecast.pipeline import stage_features
 
         return stage_features(_params())
 
-    @task(execution_timeout=timedelta(hours=1))
+    @task(execution_timeout=timedelta(hours=1), multiple_outputs=False)
     def train() -> dict:
         from energy_forecast.pipeline import stage_train
 
         out = stage_train(_params())
         return {h: v["decision"] for h, v in out.items()}
 
-    @task
+    @task(multiple_outputs=False)
     def monitor() -> dict:
         from energy_forecast.pipeline import stage_monitor
 
@@ -109,13 +112,13 @@ def energy_forecast_training():
 def energy_forecast_monitoring():
     """Monitoring with a retraining branch (feedback loop)."""
 
-    @task
+    @task(multiple_outputs=False)
     def check_drift_and_accuracy() -> dict:
         from energy_forecast.pipeline import stage_monitor
 
         return stage_monitor(_params())
 
-    @task.branch
+    @task.branch(multiple_outputs=False)
     def decide(decision: dict) -> str:
         return "trigger_retraining" if decision.get("retrain") else "model_healthy"
 

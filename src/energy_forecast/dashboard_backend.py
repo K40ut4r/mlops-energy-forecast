@@ -13,7 +13,7 @@ import pandas as pd
 
 from energy_forecast.config import Params
 from energy_forecast.pipeline import load_series
-from energy_forecast.serving.forecaster import Forecaster, load_forecaster
+from energy_forecast.serving.forecaster import Forecaster, forecast_curve, load_forecaster
 from energy_forecast.utils import read_json
 
 
@@ -75,11 +75,12 @@ class Backend:
             df = pd.DataFrame(body["points"])
             df["time"] = pd.to_datetime(df["time"])
             return df, body["model"]
-        fc = self._local.get(horizon)
-        if fc is None:
-            fc = self._local[horizon] = load_forecaster(self.p, horizon, source="local")
+        for name in self.p.horizons:  # the curve routes lead times across every horizon
+            if name not in self._local:
+                self._local[name] = load_forecaster(self.p, name, source="local")
+        fc = self._local[horizon]
         meta = {**fc.meta, "steps": fc.steps}
-        return fc.forecast(self.series(), as_of=as_of), meta
+        return forecast_curve(self._local, horizon, self.series(), as_of=as_of), meta
 
     # --------------------------------------------------------------- reports
     def report(self, *parts: str) -> Any:

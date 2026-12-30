@@ -46,11 +46,64 @@ def r2(y_true: ArrayLike, y_pred: ArrayLike) -> float:
     return float(1 - np.sum((yt - yp) ** 2) / ss_tot) if ss_tot > 0 else 0.0
 
 
-def regression_report(y_true: ArrayLike, y_pred: ArrayLike) -> dict[str, float]:
-    """All accuracy metrics at once, rounded for reports."""
-    return {
+def wape(y_true: ArrayLike, y_pred: ArrayLike) -> float:
+    """Weighted absolute percentage error: total absolute error over total load, in percent.
+
+    Unlike MAPE it does not explode on near-zero windows, and it reads directly as
+    "the forecast misses x% of the energy".
+    """
+    yt, yp = _arrays(y_true, y_pred)
+    total = float(np.sum(np.abs(yt)))
+    return float(100 * np.sum(np.abs(yt - yp)) / total) if total > 0 else 0.0
+
+
+def naive_scale(y: ArrayLike, lag_h: ArrayLike) -> float:
+    """MASE denominator: MAE of the naive forecast ``y[t - h]`` on the data a model was fit on.
+
+    Args:
+        y: Training targets.
+        lag_h: The same rows' value ``h`` steps earlier (the ``lag_h`` feature).
+
+    Returns:
+        Mean absolute naive error over the rows where both values exist.
+    """
+    yt, yl = np.asarray(y, dtype=float), np.asarray(lag_h, dtype=float)
+    ok = ~(np.isnan(yt) | np.isnan(yl))
+    if not ok.any():
+        raise ValueError("no rows to compute the naive scale")
+    return float(np.mean(np.abs(yt[ok] - yl[ok])))
+
+
+def mase(y_true: ArrayLike, y_pred: ArrayLike, scale: float) -> float:
+    """Mean absolute scaled error: MAE divided by the in-sample naive MAE at the same horizon.
+
+    Below 1, the model beats "same value h steps ago" as measured on its own training data.
+    """
+    if scale <= 0:
+        raise ValueError("scale must be positive")
+    return mae(y_true, y_pred) / scale
+
+
+def regression_report(
+    y_true: ArrayLike, y_pred: ArrayLike, scale: float | None = None
+) -> dict[str, float]:
+    """All accuracy metrics at once, rounded for reports.
+
+    Args:
+        y_true: Observed values.
+        y_pred: Forecasts.
+        scale: MASE denominator from :func:`naive_scale`; MASE is left out without it.
+
+    Returns:
+        ``mae``, ``rmse``, ``smape``, ``wape``, ``r2`` and, with ``scale``, ``mase``.
+    """
+    out = {
         "mae": round(mae(y_true, y_pred), 4),
         "rmse": round(rmse(y_true, y_pred), 4),
         "smape": round(smape(y_true, y_pred), 4),
+        "wape": round(wape(y_true, y_pred), 4),
         "r2": round(r2(y_true, y_pred), 4),
     }
+    if scale is not None:
+        out["mase"] = round(mase(y_true, y_pred, scale), 4)
+    return out

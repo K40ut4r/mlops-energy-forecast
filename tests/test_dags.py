@@ -35,3 +35,10 @@ def test_monitoring_dag_branches_to_retraining(dagbag):
     dag = dagbag.get_dag("energy_forecast_monitoring")
     assert dag.get_task("decide").downstream_task_ids == {"trigger_retraining", "model_healthy"}
     assert dag.get_task("trigger_retraining").trigger_dag_id == "energy_forecast_training"
+
+
+def test_tasks_push_one_xcom_each(dagbag):
+    """Dict keys that look like paths ("dim/x.parquet") must never become XCom keys."""
+    for dag_id in ("energy_forecast_training", "energy_forecast_monitoring"):
+        for task in dagbag.get_dag(dag_id).tasks:
+            assert getattr(task, "multiple_outputs", False) is False, (dag_id, task.task_id)
