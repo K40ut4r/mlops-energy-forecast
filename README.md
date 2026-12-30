@@ -13,6 +13,8 @@ A manufacturing plant in Ireland (about 150 staff, continuous production) import
 | **Horizons** | `h1`: next hour (4 windows) · `d1`: next 24 hours (96 windows) |
 | **Stack** | pandas · scikit-learn · XGBoost · Great Expectations · DVC · MLflow (tracking + registry) · Airflow · FastAPI · Streamlit · Prometheus · Grafana · Evidently · Docker · GitHub Actions · Ollama |
 
+![Dashboard: day-ahead and next-hour forecasts against what really happened](docs/screenshots/dashboard.png)
+
 ## Results
 
 Every model is compared on the same chronological split, and each period has exactly one job:
@@ -125,11 +127,42 @@ docker compose up -d --build
 | API | http://localhost:8000/docs |
 | Dashboard | http://localhost:8501 |
 | MLflow | http://localhost:5000 |
-| Airflow | http://localhost:8080 (user `admin`, password in `airflow/standalone_admin_password.txt`) |
+| Airflow | http://localhost:8080 (user `admin`, password in `airflow/simple_auth_manager_passwords.json.generated`, git-ignored) |
 | Prometheus | http://localhost:9090 |
 | Grafana | http://localhost:3000 (`admin`/`admin`, dashboard *Smart Energy Forecast*) |
 
 In Docker, Airflow trains against the MLflow server. The API serves the registry's `production` model when there is one, and otherwise the DVC export in `models/`: that's hybrid inference.
+
+### Screenshots of the running stack
+
+Captured from `docker compose up` on the real data (30 Dec 2026).
+
+**Airflow: training DAG.** A successful run of all six stages, from ingestion to monitoring:
+
+![Airflow training DAG run, all tasks successful](docs/screenshots/airflow_training.png)
+![Airflow training DAG graph](docs/screenshots/airflow_training_graph.png)
+
+**Airflow: monitoring DAG and the feedback loop.** Drift was detected, so `decide` took the `trigger_retraining` branch, which started the training DAG:
+
+![Airflow monitoring DAG: drift detected, retraining triggered](docs/screenshots/airflow_monitoring_graph.png)
+
+**MLflow: comparing the six day-ahead model families.** Persistence, seasonal naive, linear regression, random forest, XGBoost and the ensemble, from one training run:
+
+![MLflow run comparison, parallel coordinates](docs/screenshots/mlflow_compare.png)
+![MLflow run comparison, metrics table](docs/screenshots/mlflow_compare_metrics.png)
+
+**MLflow Model Registry.** Each version carries its configuration, promotion and test scores and lineage tags (data revision, feature hash). The `production` alias is the one the API serves:
+
+![MLflow registry: energy-forecast-d1 versions](docs/screenshots/mlflow_models.png)
+
+**Grafana.** Production version, retraining signal, Evidently drift share, request rate, P95 latency, forecasts served:
+
+![Grafana dashboard Smart Energy Forecast](docs/screenshots/grafana.png)
+
+**Prometheus** (API request rate by endpoint) and the **FastAPI** contract:
+
+![Prometheus query of the API request rate](docs/screenshots/prometheus.png)
+![FastAPI Swagger UI](docs/screenshots/api_docs.png)
 
 ## The MLOps lifecycle, phase by phase
 

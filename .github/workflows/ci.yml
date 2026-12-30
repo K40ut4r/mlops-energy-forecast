@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
-      - run: pip install -e ".[ml,api,dashboard,dev]"
+      - run: pip install -c constraints/model-runtime.txt -e ".[ml,api,dashboard,dev]"
       - run: pytest --cov --cov-report=term --cov-report=xml
       - uses: actions/upload-artifact@v4
         with: {name: coverage, path: coverage.xml}
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "${{ env.PYTHON_VERSION }}", cache: pip}
-      - run: pip install -e ".[ml,api]"
+      - run: pip install -c constraints/model-runtime.txt -e ".[ml,api]"
       - name: Run every stage on a synthetic star schema
         run: |
           export ENERGY_PARAMS=$(python -m energy_forecast.synthetic "$RUNNER_TEMP/synth")
@@ -77,7 +77,7 @@ jobs:
       - run: docker build -f docker/Dockerfile -t energy-forecast:ci .
       - name: Train on synthetic data (models served from the local export)
         run: |
-          pip install -e ".[ml,api]" httpx
+          pip install -c constraints/model-runtime.txt -e ".[ml,api]" httpx
           export ENERGY_PARAMS=$(python -m energy_forecast.synthetic "$RUNNER_TEMP/synth")
           for stage in ingest validate clean features train monitor; do energy-forecast $stage; done
           chmod -R a+rX "$RUNNER_TEMP/synth"
@@ -100,7 +100,7 @@ jobs:
         run: |
           pip install "apache-airflow==3.1.5" \
             --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.5/constraints-3.12.txt"
-          pip install -e ".[ml]" pytest
+          pip install -c constraints/model-runtime.txt -e ".[ml]" pytest
       - run: airflow db migrate
         env: {AIRFLOW_HOME: "${{ runner.temp }}/airflow"}
       - run: pytest tests/test_dags.py -p no:cacheprovider -o addopts=""

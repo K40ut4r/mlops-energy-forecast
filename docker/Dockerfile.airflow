@@ -10,7 +10,9 @@ USER airflow
 
 COPY --chown=airflow:root pyproject.toml README.md /opt/energy/
 COPY --chown=airflow:root src /opt/energy/src
-RUN pip install --no-cache-dir "/opt/energy[ml]"
+COPY --chown=airflow:root constraints /opt/energy/constraints
+# same model-runtime pins as the API image: models trained here must load there
+RUN pip install --no-cache-dir -c /opt/energy/constraints/model-runtime.txt "/opt/energy[ml]"
 
 ENV ENERGY_PARAMS=/opt/project/params.yaml \
     MLFLOW_DISABLE_AGENT_HINT=1 \
